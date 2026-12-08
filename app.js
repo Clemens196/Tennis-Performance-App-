@@ -1249,8 +1249,7 @@ function exerciseEditor(e,exLog,d){
     if(e.type==='power'){
       h+='<div class="field"><label>Explosivität</label><select id="quality"><option value="">Bitte wählen</option><option value="top" '+(exLog.quality==='top'?'selected':'')+'>Sehr explosiv</option><option value="good" '+(exLog.quality==='good'?'selected':'')+'>Gut / stabil</option><option value="drop" '+(exLog.quality==='drop'?'selected':'')+'>Tempo abgefallen</option></select></div>';
     }
-    h+='<div class="field"><label>Übungsnotiz</label><input id="exerciseNote" value="'+esc(exLog.note||'')+'" placeholder="Technik, Schmerzen, ungewöhnliche Ermüdung …"></div>'+
-;
+    h+='<div class="field"><label>Übungsnotiz</label><input id="exerciseNote" value="'+esc(exLog.note||'')+'" placeholder="Technik, Schmerzen, ungewöhnliche Ermüdung …"></div>';
   }
   return h+'</div>';
 }
