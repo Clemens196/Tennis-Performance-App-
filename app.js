@@ -20,6 +20,8 @@ var state={
   month:new Date(),
   range:'month',
   planTab:'week',
+  planEditMode:false,
+  planDraft:null,
   libraryFilter:'suggested',
   libraryQuery:'',
   data:load(),
@@ -455,13 +457,14 @@ function preMatchActivation(d){
   return session('prematch','Pre-Match Aktivierung','Kurz & frisch · keine schwere Kraftarbeit','power',[a,b,c]);
 }
 function planOverrides(){
+  if(state.planEditMode&&state.planDraft)return state.planDraft.exerciseOverrides;
   if(!state.data.settings)state.data.settings={};
   if(!state.data.settings.exerciseOverrides)state.data.settings.exerciseOverrides={};
   return state.data.settings.exerciseOverrides;
 }
 function libraryExerciseForSlot(slotId){
   var id=planOverrides()[slotId];
-  return id?planner().byId(id):null;
+  return id?poolById(id):null;
 }
 function recommendationsFor(e,d){
   var lib=planner().library,ci=cycleInfo(d),a=[],baseLib=planner().byId(e.id);
@@ -1528,7 +1531,8 @@ function workoutIcon(name,list){
 }
 function editableBlock(day,name,list,d,slotKey){
   slotKey=slotKey||String(d.getDay());
-  var extraIds=((state.data.settings||{}).permanentDayExercises||{})[slotKey]||[];
+  var permanent=state.planEditMode&&state.planDraft?state.planDraft.permanentDayExercises:((state.data.settings||{}).permanentDayExercises||{});
+  var extraIds=permanent[slotKey]||[];
   for(var xi=0;xi<extraIds.length;xi++){var xe=poolById(extraIds[xi]);if(xe)list=list.concat([{id:'extra_'+slotKey+'_'+xe.id,libraryId:xe.id,name:xe.name,target:xe.target,desc:xe.desc,type:xe.type||xe.category,category:xe.category,sets:xe.sets||3,rest:xe.rest||90,metric:xe.metric||'load',alts:[]}]);}
   var ico=workoutIcon(name,list),title=esc(name);
   var h='<section class="plan editPlan planDay" data-day-date="'+iso(d)+'"><div class="planDayHead"><div><span class="planDayLabel">'+esc(day)+'</span><h3>'+(ico?'<span class="workoutIcon" aria-hidden="true">'+ico+'</span> ':'')+title+'</h3></div><span class="planCount">'+list.length+' '+(list.length===1?'Übung':'Übungen')+'</span></div><div class="planExerciseList">';
@@ -1537,14 +1541,15 @@ function editableBlock(day,name,list,d,slotKey){
     h+='<div class="planExercise"><div class="planExerciseInfo"><b>'+esc(shown.name)+'</b>'+
       ''+
       '<div class="small">'+esc(shown.target)+'</div></div>'+
-      '<button class="btn chooseEx" data-slot="'+esc(base.id)+'">Ändern</button></div>';
+      (state.planEditMode?'<button class="btn chooseEx" data-slot="'+esc(base.id)+'">Ändern</button>':'')+'</div>';
   }
-  h+='<button class="btn addDayExercise" data-day-date="'+iso(d)+'" data-day-name="'+esc(day)+'" data-slot-key="'+esc(slotKey)+'">+ Übung hinzufügen</button>';
+  if(state.planEditMode)h+='<button class="btn addDayExercise" data-day-date="'+iso(d)+'" data-day-name="'+esc(day)+'" data-slot-key="'+esc(slotKey)+'">+ Übung hinzufügen</button>';
   return h+'</div></section>';
 }
 function renderWeekPlan(){
   var d=new Date(),st=startWeek(d),thu=add(st,3),stab=stability(thu),h=planTabs()+cycleBanner(d)+
-    '<div class="card planIntro"><h2>Wochenplan</h2><div class="notice">Änderungen hier im Wochenplan gelten dauerhaft für kommende Wochen. Im Bereich Training gelten Änderungen nur für die aktuelle Woche.</div></div>';
+    '<div class="card planIntro"><h2>Wochenplan</h2><div class="notice">Dauerhafte Änderungen werden erst übernommen, wenn du den Bearbeitungsmodus speicherst. Ohne Speichern bleibt dein bisheriger Plan erhalten.</div><div class="actions planEditActions">'+
+    (state.planEditMode?'<button class="btn primary" id="savePermanentPlan">Änderungen speichern</button><button class="btn" id="cancelPermanentPlan">Abbrechen</button>':'<button class="btn primary" id="startPermanentPlanEdit">Trainingsplan bearbeiten</button>')+'</div></div>';
   var monday=phaseWorkout(add(st,0),'mon');
   h+=editableBlock('Montag',monday.title,monday.list,add(st,0),'mon');
   h+=editableBlock('Mittwoch','Tennis',[E.tennis],add(st,2),'wed');
@@ -1562,8 +1567,12 @@ function renderWeekPlan(){
     '<label class="btn">Backup importieren<input id="import" type="file" accept="application/json" style="display:none"></label></div>'+
     '<p class="small">Cloud-Sync übernimmt auch deine Übungsauswahl und Zyklus-Einstellungen.</p></div>';
   main.innerHTML=h;wirePlanTabs();
+  var startEdit=document.getElementById('startPermanentPlanEdit');if(startEdit)startEdit.onclick=beginPermanentPlanEdit;
+  var saveEdit=document.getElementById('savePermanentPlan');if(saveEdit)saveEdit.onclick=savePermanentPlanEdit;
+  var cancelEdit=document.getElementById('cancelPermanentPlan');if(cancelEdit)cancelEdit.onclick=cancelPermanentPlanEdit;
   var cs=document.querySelectorAll('.chooseEx');
   for(var i=0;i<cs.length;i++)cs[i].onclick=function(){openExerciseChooser(this.getAttribute('data-slot'));};
+  var adds=document.querySelectorAll('.addDayExercise');for(var ai=0;ai<adds.length;ai++)adds[ai].onclick=function(){openAddDayExercise(this.getAttribute('data-day-date'),this.getAttribute('data-day-name'),this.getAttribute('data-slot-key'));};
   wireBackup();
 }
 function categoryLabel(c){
@@ -1637,6 +1646,19 @@ function findBaseExercise(id){
   if(stability(new Date()).id===id)return stability(new Date());
   return E[id]||null;
 }
+function beginPermanentPlanEdit(){
+  var settings=state.data.settings||{};
+  state.planDraft={permanentDayExercises:cloneData(settings.permanentDayExercises||{}),exerciseOverrides:cloneData(settings.exerciseOverrides||{})};
+  state.planEditMode=true;renderPlan();
+}
+function cancelPermanentPlanEdit(){state.planEditMode=false;state.planDraft=null;renderPlan();}
+function savePermanentPlanEdit(){
+  if(!state.planEditMode||!state.planDraft)return;
+  var settings=state.data.settings||(state.data.settings={});
+  settings.permanentDayExercises=cloneData(state.planDraft.permanentDayExercises||{});
+  settings.exerciseOverrides=cloneData(state.planDraft.exerciseOverrides||{});
+  save();state.planEditMode=false;state.planDraft=null;renderPlan();
+}
 function openExerciseChooser(slot){
   var base=findBaseExercise(slot);if(!base)return;
   var chosen=libraryExerciseForSlot(slot),all=exercisePool().slice(),custom=(state.data.settings||{}).customExercises||[],seen={};
@@ -1665,8 +1687,8 @@ function openExerciseChooser(slot){
     var category=document.getElementById('chooserCategory');category.value=selectedCategory;
     category.onchange=function(){selectedCategory=this.value;paint();};
     var inp=document.getElementById('chooserSearch');inp.oninput=function(){search=this.value;var pos=inp.selectionStart;paint();var next=document.getElementById('chooserSearch');next.focus();try{next.setSelectionRange(pos,pos);}catch(e){}};
-    var reset=document.getElementById('resetChoice');if(reset)reset.onclick=function(){delete planOverrides()[slot];save();overlay.innerHTML='';renderPlan();};
-    var buttons=overlay.querySelectorAll('[data-pick]');for(var n=0;n<buttons.length;n++)buttons[n].onclick=function(){planOverrides()[slot]=this.getAttribute('data-pick');save();overlay.innerHTML='';renderPlan();};
+    var reset=document.getElementById('resetChoice');if(reset)reset.onclick=function(){delete planOverrides()[slot];if(!state.planEditMode)save();overlay.innerHTML='';renderPlan();};
+    var buttons=overlay.querySelectorAll('[data-pick]');for(var n=0;n<buttons.length;n++)buttons[n].onclick=function(){planOverrides()[slot]=this.getAttribute('data-pick');if(!state.planEditMode)save();overlay.innerHTML='';renderPlan();};
   }
   paint();
 }
@@ -1681,10 +1703,10 @@ function openAddDayExercise(dateStr,dayName,slotKey){
     document.getElementById('closeAddDay').onclick=function(){overlay.innerHTML='';};
     var inp=document.getElementById('addDaySearch');inp.oninput=function(){search=this.value;paint();var n=document.getElementById('addDaySearch');n.focus();n.setSelectionRange(n.value.length,n.value.length);};
     var bs=overlay.querySelectorAll('[data-add-ex]');for(var j=0;j<bs.length;j++)bs[j].onclick=function(){
-      var s=state.data.settings||(state.data.settings={});if(!s.permanentDayExercises)s.permanentDayExercises={};
-      if(!s.permanentDayExercises[slotKey])s.permanentDayExercises[slotKey]=[];
-      var id=this.getAttribute('data-add-ex');if(s.permanentDayExercises[slotKey].indexOf(id)<0)s.permanentDayExercises[slotKey].push(id);
-      save();overlay.innerHTML='';renderPlan();
+      if(!state.planEditMode||!state.planDraft)return;
+      if(!state.planDraft.permanentDayExercises[slotKey])state.planDraft.permanentDayExercises[slotKey]=[];
+      var id=this.getAttribute('data-add-ex');if(state.planDraft.permanentDayExercises[slotKey].indexOf(id)<0)state.planDraft.permanentDayExercises[slotKey].push(id);
+      overlay.innerHTML='';renderPlan();
     };
   }paint();
 }
