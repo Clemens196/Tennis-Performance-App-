@@ -715,10 +715,16 @@ function bestSet(eo){
 function lastText(exId,date){
   var l=findLast(exId,date);
   if(!l)return'Noch kein vorheriger Eintrag.';
-  var b=bestSet(l.data),parts=[];
-  if(b.kg)parts.push(b.kg+' kg');
-  if(b.reps)parts.push(b.reps+' Wdh.');
-  if(b.rir!==null&&b.rir!=='')parts.push('RIR '+b.rir);
+  var sets=l.data.sets||[],parts=[];
+  for(var i=0;i<sets.length;i++){
+    var s=sets[i]||{},bits=[];
+    if(s.kg!==''&&s.kg!=null)bits.push(String(s.kg).replace('.',',')+' kg');
+    if(s.repsLeft!==undefined||s.repsRight!==undefined){
+      if(s.repsLeft!==''&&s.repsLeft!=null)bits.push('L '+s.repsLeft+' Wdh.');
+      if(s.repsRight!==''&&s.repsRight!=null)bits.push('R '+s.repsRight+' Wdh.');
+    }else if(s.reps!==''&&s.reps!=null)bits.push(s.reps+' Wdh.');
+    if(bits.length)parts.push('Satz '+(i+1)+': '+bits.join(' × '));
+  }
   if(l.data.note)parts.push(l.data.note);
   return fmt(l.date,{day:'2-digit',month:'2-digit',year:'numeric'})+' · '+(parts.length?parts.join(' · '):'protokolliert');
 }
@@ -1138,7 +1144,7 @@ function openDay(d){
 }
 
 function blankLog(s){
-  return{completed:false,gym:'',readiness:{sleep:'',energy:'',soreness:''},notes:'',exercises:{},tennis:{duration:'',rpe:'',legs:''},endurance:{duration:'',distance:'',rpe:''},startedAt:new Date().toISOString()};
+  return{completed:false,readiness:{sleep:'',energy:'',soreness:''},notes:'',exercises:{},tennis:{duration:'',rpe:'',legs:''},endurance:{duration:'',distance:'',rpe:''},startedAt:new Date().toISOString()};
 }
 function openSession(d,s){
   var existing=logOf(d,s),log=existing?JSON.parse(JSON.stringify(existing)):blankLog(s);
@@ -1164,9 +1170,7 @@ function renderCustomActivitySession(){
 }
 function renderReadiness(){
   var r=state.active.log.readiness||{sleep:'',energy:'',soreness:''};
-  var gym=state.active.log.gym||'';
   var h='<div class="card readiness"><div class="eyebrow">VOR DEM TRAINING</div><h3>Tagesform</h3>';
-  h+='<div class="field"><label>Trainingsort / Gym</label><select id="trainingGym"><option value="">Bitte auswählen …</option><option value="heim"'+(gym==='heim'?' selected':'')+'>Gym Heim</option><option value="waldenburg"'+(gym==='waldenburg'?' selected':'')+'>Gym Waldenburg</option></select><div class="small">Gewichtsverläufe werden in der Analyse nach Trainingsort getrennt.</div></div>';
   h+=scaleRow('Schlaf','sleep',r.sleep,'1 = schlecht · 5 = sehr gut');
   h+=scaleRow('Energie','energy',r.energy,'1 = leer · 5 = sehr frisch');
   h+=scaleRow('Muskelermüdung','soreness',r.soreness,'1 = kaum · 5 = sehr hoch');
@@ -1215,7 +1219,7 @@ function exerciseEditor(e,exLog,d){
     '<span class="pill">'+(e.type==='power'?'Schnellkraft':e.type==='hypertrophy'?'Hypertrophie':e.type==='strength'?'Kraft':e.type)+'</span></div>'+
     '<div class="desc">'+esc(e.desc)+'</div>'+
     (e.cycleNote?'<div class="cycleNote">'+esc(e.cycleNote)+'</div>':'')+
-    '<div class="last"><b>Letztes Mal:</b> '+esc(lastText(e.id,d))+'</div>'+ (e.metric==='load'?'<div class="progressTip">'+esc(weightSuggestion(e,d))+'</div>':'');
+    '<div class="last"><b>Letztes Mal:</b> '+esc(lastText(e.id,d))+'</div>';
   if(e.alts&&e.alts.length){
     h+='<div class="replacebox"><b>Übung ersetzen</b><div class="small">Nur wenn Equipment oder Tagesform es nötig macht.</div><select id="replacement"><option value="">Original: '+esc(e.name)+'</option>';
     for(var z=0;z<e.alts.length;z++)h+='<option value="'+esc(e.alts[z])+'" '+(state.data.substitutions[e.id]===e.alts[z]?'selected':'')+'>'+esc(e.alts[z])+'</option>';
@@ -1246,7 +1250,7 @@ function exerciseEditor(e,exLog,d){
       h+='<div class="field"><label>Explosivität</label><select id="quality"><option value="">Bitte wählen</option><option value="top" '+(exLog.quality==='top'?'selected':'')+'>Sehr explosiv</option><option value="good" '+(exLog.quality==='good'?'selected':'')+'>Gut / stabil</option><option value="drop" '+(exLog.quality==='drop'?'selected':'')+'>Tempo abgefallen</option></select></div>';
     }
     h+='<div class="field"><label>Übungsnotiz</label><input id="exerciseNote" value="'+esc(exLog.note||'')+'" placeholder="Technik, Schmerzen, ungewöhnliche Ermüdung …"></div>'+
-      '<div class="recommend">'+esc(progression(e,exLog,d))+'</div>';
+;
   }
   return h+'</div>';
 }
@@ -1257,7 +1261,6 @@ function persistCurrent(){
     exLog.exerciseId=e.libraryId||e.id;
     exLog.exerciseName=e.name;
   }
-  var gym=document.getElementById('trainingGym');if(gym)state.active.log.gym=gym.value;
   var inputs=overlay.querySelectorAll('[data-f]');
   for(var i=0;i<inputs.length;i++){
     var n=parseInt(inputs[i].getAttribute('data-set'),10),f=inputs[i].getAttribute('data-f');
@@ -1358,8 +1361,8 @@ function developmentPanel(logs,rg,names){
     var item=logs[i];if(item.date<rg[0]||item.date>rg[1])continue;
     var exs=item.log.exercises||{};
     for(var slotId in exs){
-      var ex=exs[slotId],baseId=ex.exerciseId||slotId,gym=item.log.gym||'unspecified',id=baseId+'|gym:'+gym,sets=ex.sets||[],topKg=0,topReps=0;
-      if(ex.exerciseName)names[id]=ex.exerciseName+' · '+(gym==='heim'?'Gym Heim':gym==='waldenburg'?'Gym Waldenburg':'Gym nicht angegeben');
+      var ex=exs[slotId],baseId=ex.exerciseId||slotId,id=baseId,sets=ex.sets||[],topKg=0,topReps=0;
+      if(ex.exerciseName)names[id]=ex.exerciseName;
       for(var j=0;j<sets.length;j++){
         var kg=numericValue(sets[j].kg),reps=numericValue(sets[j].reps);
         if(reps>topReps)topReps=reps;
@@ -1389,8 +1392,8 @@ function progressPanel(logs,rg){
     if(item.log.match)matchLogs.push({date:item.date,data:item.log.match});
     var exs=item.log.exercises||{};
     for(var id in exs){
-      var exercise=exs[id],baseExerciseId=exercise.exerciseId||id,gym=item.log.gym||'unspecified',exerciseId=baseExerciseId+'|gym:'+gym;
-      if(exercise.exerciseName)names[exerciseId]=exercise.exerciseName+' · '+(gym==='heim'?'Gym Heim':gym==='waldenburg'?'Gym Waldenburg':'Gym nicht angegeben');
+      var exercise=exs[id],baseExerciseId=exercise.exerciseId||id,exerciseId=baseExerciseId;
+      if(exercise.exerciseName)names[exerciseId]=exercise.exerciseName;
       var sets=exercise.sets||[],top=0;
       for(var j=0;j<sets.length;j++){var kg=numericValue(sets[j].kg),reps=numericValue(sets[j].reps);if(kg>0&&reps>0){volume+=kg*reps;top=Math.max(top,kg);}}
       if(top){if(!per[exerciseId])per[exerciseId]=[];per[exerciseId].push({date:item.date,value:top});}
@@ -1454,7 +1457,7 @@ function renderReports(){
     if(logs[i].date<rg[0]||logs[i].date>rg[1])continue;
     total++;if(logs[i].log.completed)complete++;
     var exs=logs[i].log.exercises||{};
-    for(var id in exs){var exercise=exs[id],gym=logs[i].log.gym||'unspecified',key=(exercise.exerciseId||id)+'|gym:'+gym;if(exercise.exerciseName)names[key]=exercise.exerciseName+' · '+(gym==='heim'?'Gym Heim':gym==='waldenburg'?'Gym Waldenburg':'Gym nicht angegeben');}
+    for(var id in exs){var exercise=exs[id],key=exercise.exerciseId||id;if(exercise.exerciseName)names[key]=exercise.exerciseName;}
   }
   var h=matchDashboard()+'<div class="analysisTitle"><h2>Trainingsfortschritt</h2></div>'+tabs+'<div class="stats"><div class="stat"><b>'+complete+'</b><span>abgeschlossen</span></div>'+
     '<div class="stat"><b>'+total+'</b><span>protokolliert</span></div>'+
